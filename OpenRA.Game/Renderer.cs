@@ -60,6 +60,10 @@ namespace OpenRA
 		Sprite rightWorldSprite;
 		int eyeStride;
 
+		// In stereo the world is drawn with this many buffer pixels per world pixel, so that the shift per eye
+		// moves in steps no larger than an output pixel. Always 1 without stereo.
+		int worldUpscale = 1;
+
 		// Set while a finished buffer is copied to its target, which must not be repeated per eye.
 		bool compositing;
 		Size lastMaximumViewportSize;
@@ -228,18 +232,17 @@ namespace OpenRA
 			// twice the window surface size, which strikes a reasonable balance between rendering quality and performance.
 			// Mods that use the depth buffer must instead limit their artwork resolution or maximum zoom-out levels.
 			Size worldBufferSize;
+			var surfaceSize = Window.SurfaceSize;
+			var eyeSurfaceSize = StereoActive ? new Size(surfaceSize.Width / 2, surfaceSize.Height) : surfaceSize;
 			if (depthMargin == 0)
-			{
-				var surfaceSize = Window.SurfaceSize;
-				var eyeSurfaceWidth = StereoActive ? surfaceSize.Width / 2 : surfaceSize.Width;
-				worldBufferSize = new Size(Math.Min(size.Width, 2 * eyeSurfaceWidth), Math.Min(size.Height, 2 * surfaceSize.Height));
-			}
+				worldBufferSize = new Size(Math.Min(size.Width, 2 * eyeSurfaceSize.Width), Math.Min(size.Height, 2 * eyeSurfaceSize.Height));
 			else
 				worldBufferSize = size;
 
-			// Two eyes side by side, each with the extra pixel that BeginWorld adds for scrolling
+			// Two eyes side by side, each with the extra pixel that BeginWorld adds for scrolling,
+			// and with room to draw a small viewport at the resolution of the output
 			if (StereoActive)
-				worldBufferSize = new Size(2 * (worldBufferSize.Width + 1), worldBufferSize.Height);
+				worldBufferSize = StereoMath.WorldBufferSize(worldBufferSize, eyeSurfaceSize);
 
 			worldBufferSize = worldBufferSize.NextPowerOf2();
 
@@ -282,9 +285,24 @@ namespace OpenRA
 				var vw = viewportSize.Width;
 				var vh = viewportSize.Height;
 
-				// In stereo each eye has half of the buffer, and one pixel of that is needed for scrolling
-				var bw = StereoActive ? worldSheet.Size.Width / 2 - 1 : worldSheet.Size.Width;
+				var bw = worldSheet.Size.Width;
 				var bh = worldSheet.Size.Height;
+				worldUpscale = 1;
+				if (StereoActive)
+				{
+					// Each eye has half of the buffer
+					bw /= 2;
+
+					// The buffer is sized so that this fits, but never draw outside it
+					worldUpscale = StereoMath.WorldScale(vh, Window.SurfaceSize.Height);
+					while (worldUpscale > 1 && ((vw + 1) * worldUpscale > bw || (vh + 1) * worldUpscale > bh))
+						worldUpscale--;
+
+					// What is left in world pixels, less the one pixel of each eye that is needed for scrolling
+					bw = bw / worldUpscale - 1;
+					bh /= worldUpscale;
+				}
+
 				WorldDownscaleFactor = 1;
 				while (vw / WorldDownscaleFactor > bw || vh / WorldDownscaleFactor > bh)
 					WorldDownscaleFactor++;
@@ -299,11 +317,14 @@ namespace OpenRA
 				if (float.IsInteger(renderScale))
 					fractionalOffset = Vector2.Round(fractionalOffset * renderScale) / renderScale;
 
-				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
+				// The sprite and its offset are in buffer pixels
+				s = new Size(s.Width * worldUpscale, s.Height * worldUpscale);
+				var spriteOffset = (fractionalOffset * worldUpscale).AsVector3();
+				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, s), 0, spriteOffset, TextureChannel.RGBA);
 				if (StereoActive)
 				{
 					eyeStride = s.Width;
-					rightWorldSprite = new Sprite(worldSheet, new Rectangle(new int2(eyeStride, 0), s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
+					rightWorldSprite = new Sprite(worldSheet, new Rectangle(new int2(eyeStride, 0), s), 0, spriteOffset, TextureChannel.RGBA);
 				}
 			}
 
@@ -312,7 +333,7 @@ namespace OpenRA
 			if (lastWorldViewport != rect)
 			{
 				var topLeft = centerLocation - viewportSize.ToInt2() / 2;
-				WorldSpriteRenderer.SetViewportParams(worldSheet.Size, WorldDownscaleFactor, depthMargin, topLeft);
+				WorldSpriteRenderer.SetViewportParams(worldSheet.Size, WorldDownscaleFactor, depthMargin, topLeft, worldUpscale);
 				lastWorldViewport = rect;
 			}
 
@@ -334,8 +355,8 @@ namespace OpenRA
 
 				// We added 1 to worldSprite now we need to subtract.
 				var bufferScale = new Vector3(
-					(StereoActive ? Resolution.Width : (int)(screenSprite.Bounds.Width / scale)) / (worldSprite.Size.X - 1),
-					(int)(-screenSprite.Bounds.Height / scale) / (worldSprite.Size.Y - 1),
+					(StereoActive ? Resolution.Width : (int)(screenSprite.Bounds.Width / scale)) / (worldSprite.Size.X - worldUpscale),
+					(int)(-screenSprite.Bounds.Height / scale) / (worldSprite.Size.Y - worldUpscale),
 					1f);
 
 				compositing = true;
@@ -482,7 +503,10 @@ namespace OpenRA
 			if (r == WorldSpriteRenderer)
 			{
 				var signedHalfSeparation = StereoMath.SignedHalfSeparation(eye, graphicSettings.StereoSeparation, graphicSettings.StereoSwapEyes);
-				shader.SetVec("StereoEye", 0f, signedHalfSeparation, graphicSettings.StereoConvergence * lastWorldViewportSize.Height);
+
+				// Half a buffer pixel on one eye, so that the two eyes do not round to the next pixel at the same rows
+				var phase = eye == 1 ? 0.5f * WorldDownscaleFactor / worldUpscale : 0f;
+				shader.SetVec("StereoEye", phase, signedHalfSeparation, graphicSettings.StereoConvergence * lastWorldViewportSize.Height);
 				shader.SetVec("StereoHeightGain", graphicSettings.StereoHeightGain);
 			}
 		}
@@ -526,10 +550,10 @@ namespace OpenRA
 		Rectangle WorldBufferRect(Rectangle rect)
 		{
 			return Rectangle.FromLTRB(
-				rect.Left / WorldDownscaleFactor,
-				rect.Top / WorldDownscaleFactor,
-				(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
-				(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
+				rect.Left * worldUpscale / WorldDownscaleFactor,
+				rect.Top * worldUpscale / WorldDownscaleFactor,
+				(rect.Right * worldUpscale + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
+				(rect.Bottom * worldUpscale + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
 		}
 
 		public float WindowScale => Window.EffectiveWindowScale;

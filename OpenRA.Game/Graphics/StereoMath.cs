@@ -63,5 +63,30 @@ namespace OpenRA.Graphics
 		{
 			return signedHalfSeparation * (convergence * viewHeight - row - heightGain * elevation);
 		}
+
+		/// <summary>
+		/// How many buffer pixels the world is drawn with per world pixel:
+		/// the smallest whole number that gives the world at least the resolution of the output.
+		/// A shift of the world then moves in steps no larger than an output pixel.
+		/// </summary>
+		public static int WorldScale(int viewportHeight, int outputHeight)
+		{
+			if (viewportHeight <= 0)
+				return 1;
+
+			return Math.Max(1, (outputHeight + viewportHeight - 1) / viewportHeight);
+		}
+
+		/// <summary>
+		/// The smallest world buffer that holds both eyes side by side at any zoom, before it is rounded up to a power of two.
+		/// Each eye has one extra pixel for scrolling. While the viewport is smaller than the eye it is drawn at
+		/// <see cref="WorldScale"/>, which keeps it under twice the eye. A larger viewport is drawn at a scale of 1.
+		/// </summary>
+		public static Size WorldBufferSize(Size maxViewport, Size eye)
+		{
+			var width = Math.Max(maxViewport.Width + 1, 2 * eye.Width);
+			var height = Math.Max(maxViewport.Height + 1, 2 * eye.Height);
+			return new Size(2 * width, height);
+		}
 	}
 }

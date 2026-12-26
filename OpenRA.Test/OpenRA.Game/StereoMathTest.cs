@@ -87,6 +87,46 @@ namespace OpenRA.Test
 			Assert.That(settings.StereoSwapEyes, Is.False);
 		}
 
+		[TestCase(TestName = "The world scale is the smallest whole number that reaches output resolution")]
+		public void WorldScale()
+		{
+			// Default zoom
+			Assert.That(StereoMath.WorldScale(720, 1080), Is.EqualTo(2));
+
+			// Closest zoom
+			Assert.That(StereoMath.WorldScale(360, 1080), Is.EqualTo(3));
+			Assert.That(StereoMath.WorldScale(1080, 1080), Is.EqualTo(1));
+			Assert.That(StereoMath.WorldScale(1079, 1080), Is.EqualTo(2));
+
+			// Far zoom
+			Assert.That(StereoMath.WorldScale(1440, 1080), Is.EqualTo(1));
+		}
+
+		[TestCase(TestName = "The world buffer holds both eyes at every zoom")]
+		public void WorldBufferSizeFitsEveryZoom()
+		{
+			var eye = new Size(1920, 1080);
+			var max = new Size(2560, 1440);
+			var buffer = StereoMath.WorldBufferSize(max, eye);
+
+			// Every zoom must fit, including the extra pixel per eye
+			for (var h = 240; h <= max.Height; h++)
+			{
+				var w = h * 16 / 9;
+				var k = StereoMath.WorldScale(h, eye.Height);
+				Assert.That(2 * (w + 1) * k, Is.LessThanOrEqualTo(buffer.Width), $"Width at viewport height {h}");
+				Assert.That((h + 1) * k, Is.LessThanOrEqualTo(buffer.Height), $"Height at viewport height {h}");
+			}
+		}
+
+		[TestCase(TestName = "The world buffer is no larger than 8192x4096 once rounded up")]
+		public void WorldBufferSizeIsBounded()
+		{
+			var buffer = StereoMath.WorldBufferSize(new Size(2560, 1440), new Size(1920, 1080));
+			Assert.That(buffer.Width, Is.LessThanOrEqualTo(8192));
+			Assert.That(buffer.Height, Is.LessThanOrEqualTo(4096));
+		}
+
 		[TestCase(TestName = "The comfort ceiling is 0.037")]
 		public void MaxSeparation()
 		{
