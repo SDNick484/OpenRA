@@ -1,0 +1,96 @@
+#region Copyright & License Information
+/*
+ * Copyright (c) The OpenRA Developers and Contributors
+ * This file is part of OpenRA, which is free software. It is made
+ * available to you under the terms of the GNU General Public License
+ * as published by the Free Software Foundation, either version 3 of
+ * the License, or (at your option) any later version. For more
+ * information, see COPYING.
+ */
+#endregion
+
+using NUnit.Framework;
+using OpenRA.Graphics;
+using OpenRA.Primitives;
+
+namespace OpenRA.Test
+{
+	[TestFixture]
+	sealed class StereoMathTest
+	{
+		const float Tolerance = 0.001f;
+
+		[TestCase(TestName = "Stereo is active only when enabled on a side-by-side sized window")]
+		public void IsActive()
+		{
+			Assert.That(StereoMath.IsActive(true, new Size(3840, 1080)), Is.True);
+			Assert.That(StereoMath.IsActive(false, new Size(3840, 1080)), Is.False);
+			Assert.That(StereoMath.IsActive(true, new Size(1920, 1200)), Is.False);
+
+			// A 21:9 monitor is wide, but it is not two images side by side.
+			Assert.That(StereoMath.IsActive(true, new Size(2560, 1080)), Is.False);
+		}
+
+		[TestCase(TestName = "A rectangle inside one eye moves to that eye's half")]
+		public void EyeRectMovesToEyeHalf()
+		{
+			Assert.That(StereoMath.EyeRect(new Rectangle(100, 5, 200, 50), 0, 1920), Is.EqualTo(new Rectangle(100, 5, 200, 50)));
+			Assert.That(StereoMath.EyeRect(new Rectangle(100, 5, 200, 50), 1, 1920), Is.EqualTo(new Rectangle(2020, 5, 200, 50)));
+		}
+
+		[TestCase(TestName = "A rectangle never reaches into the other eye's half")]
+		public void EyeRectIsClampedToEye()
+		{
+			Assert.That(StereoMath.EyeRect(new Rectangle(1900, 0, 100, 10), 0, 1920), Is.EqualTo(new Rectangle(1900, 0, 20, 10)));
+			Assert.That(StereoMath.EyeRect(new Rectangle(-30, 0, 100, 10), 1, 1920), Is.EqualTo(new Rectangle(1920, 0, 70, 10)));
+			Assert.That(StereoMath.EyeRect(new Rectangle(2000, 0, 100, 10), 0, 1920).Width, Is.Zero);
+		}
+
+		[TestCase(TestName = "Each eye gets half the separation with opposite signs")]
+		public void SignedHalfSeparationPerEye()
+		{
+			Assert.That(StereoMath.SignedHalfSeparation(0, 0.01f, false), Is.EqualTo(-0.005f).Within(Tolerance));
+			Assert.That(StereoMath.SignedHalfSeparation(1, 0.01f, false), Is.EqualTo(0.005f).Within(Tolerance));
+			Assert.That(StereoMath.SignedHalfSeparation(0, 0.01f, true), Is.EqualTo(0.005f).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "Separation is limited to the comfort ceiling and never negative")]
+		public void SignedHalfSeparationIsClamped()
+		{
+			Assert.That(StereoMath.SignedHalfSeparation(1, 0.5f, false), Is.EqualTo(0.0185f).Within(Tolerance));
+			Assert.That(StereoMath.SignedHalfSeparation(1, -1f, false), Is.Zero);
+		}
+
+		[TestCase(TestName = "The top of the view recedes and the bottom sits at the screen")]
+		public void EyeShiftByRow()
+		{
+			Assert.That(StereoMath.EyeShift(0.005f, 1f, 0f, 720, 0, 0), Is.EqualTo(3.6f).Within(Tolerance));
+			Assert.That(StereoMath.EyeShift(0.005f, 1f, 0f, 720, 720, 0), Is.Zero.Within(Tolerance));
+			Assert.That(StereoMath.EyeShift(-0.005f, 1f, 0f, 720, 0, 0), Is.EqualTo(-3.6f).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "Elevation brings a point forward")]
+		public void EyeShiftByElevation()
+		{
+			Assert.That(StereoMath.EyeShift(0.005f, 1f, 0.33f, 720, 0, 100), Is.EqualTo(3.435f).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "Stereo is off by default and its defaults are within the limits")]
+		public void SettingsDefaults()
+		{
+			var settings = new GraphicSettings();
+			Assert.That(settings.Stereo, Is.False);
+			Assert.That(settings.StereoSeparation, Is.EqualTo(0.01f));
+			Assert.That(settings.StereoSeparation, Is.LessThanOrEqualTo(StereoMath.MaxSeparation));
+			Assert.That(settings.StereoConvergence, Is.EqualTo(1f));
+			Assert.That(settings.StereoHeightGain, Is.EqualTo(0.33f));
+			Assert.That(settings.StereoSwapEyes, Is.False);
+		}
+
+		[TestCase(TestName = "The comfort ceiling is 0.037")]
+		public void MaxSeparation()
+		{
+			Assert.That(StereoMath.MaxSeparation, Is.EqualTo(0.037f));
+		}
+	}
+}
