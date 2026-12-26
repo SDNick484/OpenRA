@@ -80,7 +80,7 @@ namespace OpenRA.Graphics
 			for (var eye = 0; eye < eyes; eye++)
 			{
 				if (eyes > 1)
-					renderer.BeginEye(eye);
+					renderer.BeginEye(this, shader, eye);
 
 				foreach (var span in blendSpans)
 				{
@@ -93,7 +93,7 @@ namespace OpenRA.Graphics
 			}
 
 			if (eyes > 1)
-				renderer.EndEyes();
+				renderer.EndEyes(shader);
 
 			if (blendSpans[^1].Mode != BlendMode.None)
 				renderer.Context.SetBlendMode(BlendMode.None);
@@ -253,11 +253,11 @@ namespace OpenRA.Graphics
 				shader.Bind();
 				for (var eye = 0; eye < eyes; eye++)
 				{
-					renderer.BeginEye(eye);
+					renderer.BeginEye(this, shader, eye);
 					renderer.Context.DrawElements(length, UintSize * start);
 				}
 
-				renderer.EndEyes();
+				renderer.EndEyes(shader);
 				PerfHistory.Increment("batches", 1);
 			}
 			else
