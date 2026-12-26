@@ -229,7 +229,13 @@ namespace OpenRA.Graphics
 			TrackQuad(s.BlendMode);
 		}
 
-		public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices, int start, int length, IEnumerable<Sheet> sheets, BlendMode blendMode)
+		/// <summary>
+		/// Draws quads from a prepared vertex buffer.
+		/// stereoGround is the tile height if the quads are upright isometric ground tiles that carry one depth each, otherwise 0.
+		/// It only affects the shift per eye in stereo.
+		/// </summary>
+		public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices, int start, int length, IEnumerable<Sheet> sheets, BlendMode blendMode,
+			float stereoGround = 0f)
 		{
 			var i = 0;
 			foreach (var s in sheets)
@@ -247,6 +253,9 @@ namespace OpenRA.Graphics
 			var eyes = renderer.EyeCount(this);
 			if (eyes > 1)
 			{
+				if (stereoGround != 0f)
+					shader.SetVec("StereoGround", stereoGround);
+
 				// As DrawQuadBatch, but drawn once per eye and counted as one batch
 				buffer.Bind();
 				indices.Bind();
@@ -258,6 +267,9 @@ namespace OpenRA.Graphics
 				}
 
 				renderer.EndEyes(shader);
+				if (stereoGround != 0f)
+					shader.SetVec("StereoGround", 0f);
+
 				PerfHistory.Increment("batches", 1);
 			}
 			else

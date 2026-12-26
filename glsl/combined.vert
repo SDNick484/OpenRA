@@ -10,6 +10,9 @@ uniform float PaletteRows;
 uniform vec3 StereoEye;
 uniform float StereoHeightGain;
 
+// Stereo: the height of a ground tile while upright isometric ground tiles are drawn, otherwise 0.
+uniform float StereoGround;
+
 in vec3 aVertexPosition;
 in vec4 aVertexTexCoord;
 in uint aVertexAttributes;
@@ -48,7 +51,10 @@ void main()
 	gl_Position = vec4((aVertexPosition - Scroll) * p1 + p2, 1);
 
 	// Mirrors StereoMath.EyeShift. Depth is the ground row (z), elevation is z - y.
-	float stereoZ = aVertexPosition.z;
+	// An upright ground tile has one depth for the whole quad, so neighbouring tiles would shift apart.
+	// Slope the shift across the tile instead: vertices 0 and 1 are the top edge of each quad.
+	// The depth that is tested (gl_Position.z) is not changed.
+	float stereoZ = aVertexPosition.z - ((gl_VertexID & 3) < 2 ? StereoGround : 0.0);
 	float stereoRow = stereoZ - Scroll.y;
 	float stereoElevation = stereoZ - aVertexPosition.y;
 	gl_Position.x += (StereoEye.x + StereoEye.y * (StereoEye.z - stereoRow - StereoHeightGain * stereoElevation)) * p1.x;
