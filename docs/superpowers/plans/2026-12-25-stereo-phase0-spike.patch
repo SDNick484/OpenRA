@@ -1,0 +1,177 @@
+diff --git a/OpenRA.Game/Graphics/SpriteRenderer.cs b/OpenRA.Game/Graphics/SpriteRenderer.cs
+index 5235ca5..c245eaa 100644
+--- a/OpenRA.Game/Graphics/SpriteRenderer.cs
++++ b/OpenRA.Game/Graphics/SpriteRenderer.cs
+@@ -75,15 +75,26 @@ public void Flush()
+ 
+ 			// PERF: this allows us to batch render sprites with interleaved blend modes
+ 			// without expensive binding and data writing between draw calls.
+-			foreach (var span in blendSpans)
++			// STEREO-SPIKE: draw the batch once per eye
++			var eyes = renderer.StereoSpikeEyes(this);
++			for (var eye = 0; eye < eyes; eye++)
+ 			{
+-				if (span.Length <= 0)
+-					continue;
++				if (eyes == 2)
++					renderer.StereoSpikeBeginEye(shader, eye == 0 ? -1 : 1);
+ 
+-				renderer.Context.SetBlendMode(span.Mode);
+-				renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
++				foreach (var span in blendSpans)
++				{
++					if (span.Length <= 0)
++						continue;
++
++					renderer.Context.SetBlendMode(span.Mode);
++					renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
++				}
+ 			}
+ 
++			if (eyes == 2)
++				renderer.StereoSpikeEnd(shader);
++
+ 			if (blendSpans[^1].Mode != BlendMode.None)
+ 				renderer.Context.SetBlendMode(BlendMode.None);
+ 
+@@ -232,7 +243,20 @@ public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices,
+ 
+ 			renderer.Context.SetBlendMode(blendMode);
+ 			shader.PrepareRender();
+-			renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
++
++			// STEREO-SPIKE: draw the buffer once per eye
++			var eyes = renderer.StereoSpikeEyes(this);
++			for (var eye = 0; eye < eyes; eye++)
++			{
++				if (eyes == 2)
++					renderer.StereoSpikeBeginEye(shader, eye == 0 ? -1 : 1);
++
++				renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
++			}
++
++			if (eyes == 2)
++				renderer.StereoSpikeEnd(shader);
++
+ 			renderer.Context.SetBlendMode(BlendMode.None);
+ 		}
+ 
+diff --git a/OpenRA.Game/Renderer.cs b/OpenRA.Game/Renderer.cs
+index 7cff5a1..fc6f8af 100644
+--- a/OpenRA.Game/Renderer.cs
++++ b/OpenRA.Game/Renderer.cs
+@@ -272,6 +272,7 @@ public void BeginWorld(Vector2 viewportLocation, Size viewportSize)
+ 				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
+ 			}
+ 
++			StereoSpikePoll();
+ 			worldBuffer.Bind();
+ 			var rect = new Rectangle(centerLocation, viewportSize);
+ 			if (lastWorldViewport != rect)
+@@ -284,6 +285,79 @@ public void BeginWorld(Vector2 viewportLocation, Size viewportSize)
+ 			renderType = RenderType.World;
+ 		}
+ 
++		// STEREO-SPIKE: throwaway look-only stereo.
++		// Tuning is re-read once a second from stereo.txt in the support directory.
++		// Content: "<separation> <convergence> <lean>", for example "0.02 1.0 0.0".
++		// A missing file, a parse error, or separation 0 turns it off.
++		float stereoSeparation, stereoConvergence = 1f, stereoLean;
++		long stereoNextPoll;
++
++		void StereoSpikePoll()
++		{
++			var now = Environment.TickCount64;
++			if (now < stereoNextPoll)
++				return;
++
++			var first = stereoNextPoll == 0;
++			stereoNextPoll = now + 1000;
++			var path = System.IO.Path.Combine(Platform.SupportDir, "stereo.txt");
++			if (first)
++				Console.WriteLine($"STEREO-SPIKE: tuning file is {path}");
++
++			stereoSeparation = 0;
++			try
++			{
++				if (!System.IO.File.Exists(path))
++					return;
++
++				var c = System.Globalization.CultureInfo.InvariantCulture;
++				var parts = System.IO.File.ReadAllText(path).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
++				var separation = float.Parse(parts[0], c);
++				stereoConvergence = parts.Length > 1 ? float.Parse(parts[1], c) : 1f;
++				stereoLean = parts.Length > 2 ? float.Parse(parts[2], c) : 0f;
++				stereoSeparation = separation;
++			}
++			catch (Exception)
++			{
++				stereoSeparation = 0;
++			}
++		}
++
++		internal int StereoSpikeEyes(SpriteRenderer r)
++		{
++			return stereoSeparation != 0 && renderType == RenderType.World && r == WorldSpriteRenderer ? 2 : 1;
++		}
++
++		internal void StereoSpikeBeginEye(IShader shader, int eye)
++		{
++			// Each eye shows the centre half of the world viewport, moved into its own half of the buffer
++			var vw = lastWorldViewportSize.Width;
++			var vh = lastWorldViewportSize.Height;
++			shader.SetVec("StereoEye", eye * vw / 4f, eye * stereoSeparation / 2f, stereoConvergence * vh);
++			shader.SetVec("StereoLean", stereoLean);
++
++			var half = vw / WorldDownscaleFactor / 2;
++			worldBuffer.EnableScissor(new Rectangle(eye < 0 ? 0 : half, 0, half, worldSheet.Size.Height));
++		}
++
++		internal void StereoSpikeEnd(IShader shader)
++		{
++			shader.SetVec("StereoEye", 0, 0, 0);
++
++			// Restore the scissor the caller had, as DisableScissor does
++			if (scissorState.Count > 0)
++			{
++				var rect = scissorState.Peek();
++				worldBuffer.EnableScissor(Rectangle.FromLTRB(
++					rect.Left / WorldDownscaleFactor,
++					rect.Top / WorldDownscaleFactor,
++					(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
++					(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor));
++			}
++			else
++				worldBuffer.DisableScissor();
++		}
++
+ 		public void BeginUI()
+ 		{
+ 			if (renderType == RenderType.World)
+diff --git a/glsl/combined.vert b/glsl/combined.vert
+index b408320..506c541 100644
+--- a/glsl/combined.vert
++++ b/glsl/combined.vert
+@@ -4,6 +4,10 @@ uniform vec3 Scroll;
+ uniform vec3 p1, p2;
+ uniform float PaletteRows;
+ 
++// STEREO-SPIKE: x = image offset in world px, y = signed shift per px of depth, z = zero-parallax row
++uniform vec3 StereoEye;
++uniform float StereoLean;
++
+ in vec3 aVertexPosition;
+ in vec4 aVertexTexCoord;
+ in uint aVertexAttributes;
+@@ -40,6 +44,11 @@ vec4 SelectChannelMask(uint x)
+ void main()
+ {
+ 	gl_Position = vec4((aVertexPosition - Scroll) * p1 + p2, 1);
++
++	// STEREO-SPIKE: depth is the ground row (z); elevation is z - y
++	float stereoRow = aVertexPosition.z - Scroll.y;
++	float stereoHeight = aVertexPosition.z - aVertexPosition.y;
++	gl_Position.x += (StereoEye.x + StereoEye.y * (StereoEye.z - stereoRow - StereoLean * stereoHeight)) * p1.x;
+ 	vTexCoord = aVertexTexCoord;
+ 
+ 	// aVertexAttributes is a packed bitfield, where:
