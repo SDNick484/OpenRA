@@ -75,14 +75,25 @@ namespace OpenRA.Graphics
 
 			// PERF: this allows us to batch render sprites with interleaved blend modes
 			// without expensive binding and data writing between draw calls.
-			foreach (var span in blendSpans)
+			// In stereo the same vertices are drawn once per eye.
+			var eyes = renderer.EyeCount(this);
+			for (var eye = 0; eye < eyes; eye++)
 			{
-				if (span.Length <= 0)
-					continue;
+				if (eyes > 1)
+					renderer.BeginEye(eye);
 
-				renderer.Context.SetBlendMode(span.Mode);
-				renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
+				foreach (var span in blendSpans)
+				{
+					if (span.Length <= 0)
+						continue;
+
+					renderer.Context.SetBlendMode(span.Mode);
+					renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
+				}
 			}
+
+			if (eyes > 1)
+				renderer.EndEyes();
 
 			if (blendSpans[^1].Mode != BlendMode.None)
 				renderer.Context.SetBlendMode(BlendMode.None);
@@ -232,7 +243,26 @@ namespace OpenRA.Graphics
 
 			renderer.Context.SetBlendMode(blendMode);
 			shader.PrepareRender();
-			renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
+
+			var eyes = renderer.EyeCount(this);
+			if (eyes > 1)
+			{
+				// As DrawQuadBatch, but drawn once per eye and counted as one batch
+				buffer.Bind();
+				indices.Bind();
+				shader.Bind();
+				for (var eye = 0; eye < eyes; eye++)
+				{
+					renderer.BeginEye(eye);
+					renderer.Context.DrawElements(length, UintSize * start);
+				}
+
+				renderer.EndEyes();
+				PerfHistory.Increment("batches", 1);
+			}
+			else
+				renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
+
 			renderer.Context.SetBlendMode(BlendMode.None);
 		}
 

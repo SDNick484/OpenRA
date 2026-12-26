@@ -54,6 +54,7 @@ namespace OpenRA.Platforms.Default
 		Action<object> doDrawPrimitives;
 		Action<object> doDrawElements;
 		Action<object> doEnableScissor;
+		Action<object> doSetViewport;
 		Action<object> doSetBlendMode;
 		Action<object> doSetVSync;
 
@@ -139,6 +140,12 @@ namespace OpenRA.Platforms.Default
 						{
 							var t = ((int, int, int, int))tuple;
 							context.EnableScissor(t.Item1, t.Item2, t.Item3, t.Item4);
+						};
+					doSetViewport =
+						tuple =>
+						{
+							var t = ((int, int, int, int))tuple;
+							context.SetViewport(t.Item1, t.Item2, t.Item3, t.Item4);
 						};
 					doSetBlendMode = mode => context.SetBlendMode((BlendMode)mode);
 					doSetVSync = enabled => context.SetVSyncEnabled((bool)enabled);
@@ -492,6 +499,11 @@ namespace OpenRA.Platforms.Default
 		public void EnableScissor(int left, int top, int width, int height)
 		{
 			Post(doEnableScissor, (left, top, width, height));
+		}
+
+		public void SetViewport(int x, int y, int width, int height)
+		{
+			Post(doSetViewport, (x, y, width, height));
 		}
 
 		public void Present()
