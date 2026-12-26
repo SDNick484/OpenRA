@@ -1,0 +1,329 @@
+diff --git a/OpenRA.Game/Graphics/SpriteRenderer.cs b/OpenRA.Game/Graphics/SpriteRenderer.cs
+index 5235ca5aa3..8e60e807f6 100644
+--- a/OpenRA.Game/Graphics/SpriteRenderer.cs
++++ b/OpenRA.Game/Graphics/SpriteRenderer.cs
+@@ -75,15 +75,26 @@ public void Flush()
+ 
+ 			// PERF: this allows us to batch render sprites with interleaved blend modes
+ 			// without expensive binding and data writing between draw calls.
+-			foreach (var span in blendSpans)
++			// STEREO-SPIKE: draw the batch once per eye
++			var eyes = renderer.StereoSpikeEyes(this);
++			for (var eye = 0; eye < eyes; eye++)
+ 			{
+-				if (span.Length <= 0)
+-					continue;
++				if (eyes == 2)
++					renderer.StereoSpikeBeginEye(shader, eye == 0 ? -1 : 1);
+ 
+-				renderer.Context.SetBlendMode(span.Mode);
+-				renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
++				foreach (var span in blendSpans)
++				{
++					if (span.Length <= 0)
++						continue;
++
++					renderer.Context.SetBlendMode(span.Mode);
++					renderer.Context.DrawElements(span.Length / 4 * 6, span.Start * 6);
++				}
+ 			}
+ 
++			if (eyes == 2)
++				renderer.StereoSpikeEnd(shader);
++
+ 			if (blendSpans[^1].Mode != BlendMode.None)
+ 				renderer.Context.SetBlendMode(BlendMode.None);
+ 
+@@ -218,7 +229,7 @@ internal void DrawSprite(Sprite s, int paletteTextureIndex, in Vector3 a, in Vec
+ 			TrackQuad(s.BlendMode);
+ 		}
+ 
+-		public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices, int start, int length, IEnumerable<Sheet> sheets, BlendMode blendMode)
++		public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices, int start, int length, IEnumerable<Sheet> sheets, BlendMode blendMode, float stereoGround = 0f)
+ 		{
+ 			var i = 0;
+ 			foreach (var s in sheets)
+@@ -232,7 +243,22 @@ public void DrawVertexBuffer(IVertexBuffer<Vertex> buffer, IIndexBuffer indices,
+ 
+ 			renderer.Context.SetBlendMode(blendMode);
+ 			shader.PrepareRender();
+-			renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
++			shader.SetVec("StereoGround", stereoGround);
++
++			// STEREO-SPIKE: draw the buffer once per eye
++			var eyes = renderer.StereoSpikeEyes(this);
++			for (var eye = 0; eye < eyes; eye++)
++			{
++				if (eyes == 2)
++					renderer.StereoSpikeBeginEye(shader, eye == 0 ? -1 : 1);
++
++				renderer.DrawQuadBatch(buffer, indices, shader, length, UintSize * start);
++			}
++
++			if (eyes == 2)
++				renderer.StereoSpikeEnd(shader);
++
++			shader.SetVec("StereoGround", 0f);
+ 			renderer.Context.SetBlendMode(BlendMode.None);
+ 		}
+ 
+diff --git a/OpenRA.Game/Graphics/TerrainSpriteLayer.cs b/OpenRA.Game/Graphics/TerrainSpriteLayer.cs
+index 9aff74a9a5..57fb736df5 100644
+--- a/OpenRA.Game/Graphics/TerrainSpriteLayer.cs
++++ b/OpenRA.Game/Graphics/TerrainSpriteLayer.cs
+@@ -207,6 +207,9 @@ public void Update(MPos uv, Sprite sprite, PaletteReference palette, in Vector3
+ 			dirtyRows.Add(uv.V);
+ 		}
+ 
++		// STEREO-SPIKE: tile height if this layer holds upright isometric ground tiles
++		public float StereoGround;
++
+ 		public void Draw(Viewport viewport)
+ 		{
+ 			var cells = restrictToBounds ? viewport.VisibleCellsInsideBounds : viewport.AllVisibleCells;
+@@ -229,7 +232,7 @@ public void Draw(Viewport viewport)
+ 
+ 			Game.Renderer.WorldSpriteRenderer.DrawVertexBuffer(
+ 				vertexBuffer, indexBufferWrapper.Buffer, indexRowStride * firstRow,
+-				indexRowStride * (lastRow - firstRow), sheets, BlendMode);
++				indexRowStride * (lastRow - firstRow), sheets, BlendMode, StereoGround);
+ 
+ 			Game.Renderer.Flush();
+ 		}
+diff --git a/OpenRA.Game/Renderer.cs b/OpenRA.Game/Renderer.cs
+index 7cff5a172b..bf2aa59588 100644
+--- a/OpenRA.Game/Renderer.cs
++++ b/OpenRA.Game/Renderer.cs
+@@ -215,6 +215,9 @@ public void SetMaximumViewportSize(Size size)
+ 			else
+ 				worldBufferSize = size.NextPowerOf2();
+ 
++			// STEREO-SPIKE: draw the world at a multiple of art resolution so that the eye shift rounds more finely
++			worldBufferSize = new Size(worldBufferSize.Width * StereoSuperSample, worldBufferSize.Height * StereoSuperSample);
++
+ 			if (worldSprite == null || worldSheet.Size != worldBufferSize)
+ 			{
+ 				worldBuffer?.Dispose();
+@@ -253,8 +256,8 @@ public void BeginWorld(Vector2 viewportLocation, Size viewportSize)
+ 				// Downscale world rendering if needed to fit within the framebuffer
+ 				var vw = viewportSize.Width;
+ 				var vh = viewportSize.Height;
+-				var bw = worldSheet.Size.Width;
+-				var bh = worldSheet.Size.Height;
++				var bw = worldSheet.Size.Width / StereoSuperSample;
++				var bh = worldSheet.Size.Height / StereoSuperSample;
+ 				WorldDownscaleFactor = 1;
+ 				while (vw / WorldDownscaleFactor > bw || vh / WorldDownscaleFactor > bh)
+ 					WorldDownscaleFactor++;
+@@ -269,21 +272,100 @@ public void BeginWorld(Vector2 viewportLocation, Size viewportSize)
+ 				if (float.IsInteger(renderScale))
+ 					fractionalOffset = Vector2.Round(fractionalOffset * renderScale) / renderScale;
+ 
+-				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
++				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, new Size(s.Width * StereoSuperSample, s.Height * StereoSuperSample)), 0, (fractionalOffset * StereoSuperSample).AsVector3(), TextureChannel.RGBA);
+ 			}
+ 
++			StereoSpikePoll();
+ 			worldBuffer.Bind();
+ 			var rect = new Rectangle(centerLocation, viewportSize);
+ 			if (lastWorldViewport != rect)
+ 			{
+ 				var topLeft = centerLocation - viewportSize.ToInt2() / 2;
+-				WorldSpriteRenderer.SetViewportParams(worldSheet.Size, WorldDownscaleFactor, depthMargin, topLeft);
++				WorldSpriteRenderer.SetViewportParams(new Size(worldSheet.Size.Width / StereoSuperSample, worldSheet.Size.Height / StereoSuperSample), WorldDownscaleFactor, depthMargin, topLeft);
+ 				lastWorldViewport = rect;
+ 			}
+ 
+ 			renderType = RenderType.World;
+ 		}
+ 
++		// STEREO-SPIKE: throwaway look-only stereo.
++		// Tuning is re-read once a second from stereo.txt in the support directory.
++		// Content: "<separation> <convergence> <lean>", for example "0.02 1.0 0.0".
++		// A missing file, a parse error, or separation 0 turns it off.
++		float stereoSeparation, stereoConvergence = 1f, stereoLean;
++		long stereoNextPoll;
++
++		// STEREO_SS=1 is art resolution. The world buffer is a power of two, so only 1, 2, and 4 are allowed.
++		static readonly int StereoSuperSample = Environment.GetEnvironmentVariable("STEREO_SS") switch { "1" => 1, "4" => 4, _ => 2 };
++
++		void StereoSpikePoll()
++		{
++			var now = Environment.TickCount64;
++			if (now < stereoNextPoll)
++				return;
++
++			var first = stereoNextPoll == 0;
++			stereoNextPoll = now + 1000;
++			var path = System.IO.Path.Combine(Platform.SupportDir, "stereo.txt");
++			if (first)
++				Console.WriteLine($"STEREO-SPIKE: tuning file is {path}");
++
++			stereoSeparation = 0;
++			try
++			{
++				if (!System.IO.File.Exists(path))
++					return;
++
++				var c = System.Globalization.CultureInfo.InvariantCulture;
++				var parts = System.IO.File.ReadAllText(path).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
++				var separation = float.Parse(parts[0], c);
++				stereoConvergence = parts.Length > 1 ? float.Parse(parts[1], c) : 1f;
++				stereoLean = parts.Length > 2 ? float.Parse(parts[2], c) : 0f;
++				stereoSeparation = separation;
++			}
++			catch (Exception)
++			{
++				stereoSeparation = 0;
++			}
++		}
++
++		internal int StereoSpikeEyes(SpriteRenderer r)
++		{
++			return stereoSeparation != 0 && renderType == RenderType.World && r == WorldSpriteRenderer ? 2 : 1;
++		}
++
++		internal void StereoSpikeBeginEye(IShader shader, int eye)
++		{
++			// Each eye shows the centre half of the world viewport, moved into its own half of the buffer
++			var vw = lastWorldViewportSize.Width;
++			var vh = lastWorldViewportSize.Height;
++			// Half a buffer pixel on one eye makes the two eyes round at different rows
++			var phase = eye > 0 ? 0.5f / StereoSuperSample : 0f;
++			shader.SetVec("StereoEye", eye * vw / 4f + phase, eye * stereoSeparation / 2f, stereoConvergence * vh);
++			shader.SetVec("StereoLean", stereoLean);
++
++			var half = vw / WorldDownscaleFactor / 2 * StereoSuperSample;
++			worldBuffer.EnableScissor(new Rectangle(eye < 0 ? 0 : half, 0, half, worldSheet.Size.Height));
++		}
++
++		internal void StereoSpikeEnd(IShader shader)
++		{
++			shader.SetVec("StereoEye", 0, 0, 0);
++
++			// Restore the scissor the caller had, as DisableScissor does
++			if (scissorState.Count > 0)
++			{
++				var rect = scissorState.Peek();
++				worldBuffer.EnableScissor(Rectangle.FromLTRB(
++					rect.Left / WorldDownscaleFactor * StereoSuperSample,
++					rect.Top / WorldDownscaleFactor * StereoSuperSample,
++					(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample,
++					(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample));
++			}
++			else
++				worldBuffer.DisableScissor();
++		}
++
+ 		public void BeginUI()
+ 		{
+ 			if (renderType == RenderType.World)
+@@ -299,8 +381,8 @@ public void BeginUI()
+ 
+ 				// We added 1 to worldSprite now we need to subtract.
+ 				var bufferScale = new Vector3(
+-					(int)(screenSprite.Bounds.Width / scale) / (worldSprite.Size.X - 1),
+-					(int)(-screenSprite.Bounds.Height / scale) / (worldSprite.Size.Y - 1),
++					(int)(screenSprite.Bounds.Width / scale) / (worldSprite.Size.X - StereoSuperSample),
++					(int)(-screenSprite.Bounds.Height / scale) / (worldSprite.Size.Y - StereoSuperSample),
+ 					1f);
+ 
+ 				SpriteRenderer.EnablePixelArtScaling(true);
+@@ -432,10 +514,10 @@ public void EnableScissor(Rectangle rect)
+ 			if (renderType == RenderType.World)
+ 			{
+ 				var r = Rectangle.FromLTRB(
+-					rect.Left / WorldDownscaleFactor,
+-					rect.Top / WorldDownscaleFactor,
+-					(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
+-					(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
++					rect.Left / WorldDownscaleFactor * StereoSuperSample,
++					rect.Top / WorldDownscaleFactor * StereoSuperSample,
++					(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample,
++					(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample);
+ 				worldBuffer.EnableScissor(r);
+ 			}
+ 			else
+@@ -456,10 +538,10 @@ public void DisableScissor()
+ 				{
+ 					var rect = scissorState.Peek();
+ 					var r = Rectangle.FromLTRB(
+-						rect.Left / WorldDownscaleFactor,
+-						rect.Top / WorldDownscaleFactor,
+-						(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
+-						(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
++						rect.Left / WorldDownscaleFactor * StereoSuperSample,
++						rect.Top / WorldDownscaleFactor * StereoSuperSample,
++						(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample,
++						(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor * StereoSuperSample);
+ 					worldBuffer.EnableScissor(r);
+ 				}
+ 				else
+diff --git a/OpenRA.Mods.Common/Traits/World/TerrainRenderer.cs b/OpenRA.Mods.Common/Traits/World/TerrainRenderer.cs
+index 87f2a30029..f230aaaef9 100644
+--- a/OpenRA.Mods.Common/Traits/World/TerrainRenderer.cs
++++ b/OpenRA.Mods.Common/Traits/World/TerrainRenderer.cs
+@@ -83,6 +83,10 @@ void IWorldLoaded.WorldLoaded(World world, WorldRenderer wr)
+ 		{
+ 			worldRenderer = wr;
+ 			spriteLayer = new TerrainSpriteLayer(world, wr, tileCache.MissingTile, BlendMode.Alpha, world.Type != WorldType.Editor);
++
++			// STEREO-SPIKE: every ts ground tile is ZRamp 0
++			if (map.Grid.Type == MapGridType.RectangularIsometric && Environment.GetEnvironmentVariable("STEREO_GROUND") != "0")
++				spriteLayer.StereoGround = wr.TileSize.Height;
+ 			foreach (var cell in map.AllCells)
+ 				UpdateCell(cell);
+ 
+diff --git a/OpenRA.Platforms.Default/Sdl2PlatformWindow.cs b/OpenRA.Platforms.Default/Sdl2PlatformWindow.cs
+index 63301bf4f5..ba8172b382 100644
+--- a/OpenRA.Platforms.Default/Sdl2PlatformWindow.cs
++++ b/OpenRA.Platforms.Default/Sdl2PlatformWindow.cs
+@@ -227,12 +227,15 @@ public Sdl2PlatformWindow(Size requestEffectiveWindowSize, WindowMode windowMode
+ 
+ 				const SDL.SDL_WindowFlags WindowFlags = SDL.SDL_WindowFlags.SDL_WINDOW_OPENGL | SDL.SDL_WindowFlags.SDL_WINDOW_ALLOW_HIGHDPI;
+ 
++				// STEREO-SPIKE: Marco can move a window to another display if it only goes fullscreen after creation
++				var spikeFlags = windowMode == WindowMode.PseudoFullscreen ? WindowFlags | SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN_DESKTOP : WindowFlags;
++
+ 				// HiDPI doesn't work properly on OSX with (legacy) fullscreen mode
+ 				if (Platform.CurrentPlatform == PlatformType.OSX && windowMode == WindowMode.Fullscreen)
+ 					SDL.SDL_SetHint(SDL.SDL_HINT_VIDEO_HIGHDPI_DISABLED, "1");
+ 
+ 				window = SDL.SDL_CreateWindow("OpenRA", SDL.SDL_WINDOWPOS_CENTERED_DISPLAY(videoDisplay), SDL.SDL_WINDOWPOS_CENTERED_DISPLAY(videoDisplay),
+-					windowSize.Width, windowSize.Height, WindowFlags);
++					windowSize.Width, windowSize.Height, spikeFlags);
+ 
+ 				if (Platform.CurrentPlatform == PlatformType.Linux)
+ 				{
+diff --git a/glsl/combined.vert b/glsl/combined.vert
+index b408320eb7..9a12841cb8 100644
+--- a/glsl/combined.vert
++++ b/glsl/combined.vert
+@@ -4,6 +4,13 @@ uniform vec3 Scroll;
+ uniform vec3 p1, p2;
+ uniform float PaletteRows;
+ 
++// STEREO-SPIKE: x = image offset in world px, y = signed shift per px of depth, z = zero-parallax row
++uniform vec3 StereoEye;
++uniform float StereoLean;
++
++// STEREO-SPIKE: tile height when drawing upright isometric ground tiles, otherwise 0
++uniform float StereoGround;
++
+ in vec3 aVertexPosition;
+ in vec4 aVertexTexCoord;
+ in uint aVertexAttributes;
+@@ -40,6 +47,13 @@ vec4 SelectChannelMask(uint x)
+ void main()
+ {
+ 	gl_Position = vec4((aVertexPosition - Scroll) * p1 + p2, 1);
++
++	// STEREO-SPIKE: depth is the ground row (z); elevation is z - y
++	// Ground tiles carry one depth, so slope it across the quad: vertices 0 and 1 are the top edge
++	float stereoZ = aVertexPosition.z - ((gl_VertexID & 3) < 2 ? StereoGround : 0.0);
++	float stereoRow = stereoZ - Scroll.y;
++	float stereoHeight = stereoZ - aVertexPosition.y;
++	gl_Position.x += (StereoEye.x + StereoEye.y * (StereoEye.z - stereoRow - StereoLean * stereoHeight)) * p1.x;
+ 	vTexCoord = aVertexTexCoord;
+ 
+ 	// aVertexAttributes is a packed bitfield, where:
