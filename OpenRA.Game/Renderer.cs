@@ -55,8 +55,21 @@ namespace OpenRA
 		IFrameBuffer worldBuffer;
 		Sheet worldSheet;
 		Sprite worldSprite;
+
+		// In stereo the world buffer holds two eyes side by side: the left eye starts at 0 and the right eye at eyeStride.
+		Sprite rightWorldSprite;
+		int eyeStride;
+
+		// Set while a finished buffer is copied to its target, which must not be repeated per eye.
+		bool compositing;
 		Size lastMaximumViewportSize;
 		Size lastWorldViewportSize;
+
+		/// <summary>
+		/// The game is drawn twice, side by side, for 3D glasses. The left half of the window is for the left eye.
+		/// Set once at startup. <see cref="Resolution"/> and <see cref="NativeResolution"/> then describe one eye.
+		/// </summary>
+		public bool StereoActive { get; }
 
 		public Size WorldFrameBufferSize => worldSheet.Size;
 		public int WorldDownscaleFactor { get; private set; } = 1;
@@ -98,6 +111,12 @@ namespace OpenRA
 				graphicSettings.VideoDisplay, graphicSettings.GLProfile);
 
 			Context = Window.Context;
+
+			var windowSize = Window.NativeWindowSize;
+			StereoActive = StereoMath.IsActive(graphicSettings.Stereo, windowSize);
+			if (graphicSettings.Stereo && !StereoActive)
+				Log.Write("graphics", $"Stereo is enabled, but the {windowSize.Width}x{windowSize.Height} window " +
+					"is not at least three times as wide as it is high. Drawing normally.");
 
 			tempVertexBuffer = Context.CreateEmptyVertexBuffer<Vertex>(TempVertexBufferSize);
 			quadIndexBuffer = Context.CreateIndexBuffer(Util.CreateQuadIndices(TempIndexBufferSize / 6));
@@ -210,10 +229,17 @@ namespace OpenRA
 			if (depthMargin == 0)
 			{
 				var surfaceSize = Window.SurfaceSize;
-				worldBufferSize = new Size(Math.Min(size.Width, 2 * surfaceSize.Width), Math.Min(size.Height, 2 * surfaceSize.Height)).NextPowerOf2();
+				var eyeSurfaceWidth = StereoActive ? surfaceSize.Width / 2 : surfaceSize.Width;
+				worldBufferSize = new Size(Math.Min(size.Width, 2 * eyeSurfaceWidth), Math.Min(size.Height, 2 * surfaceSize.Height));
 			}
 			else
-				worldBufferSize = size.NextPowerOf2();
+				worldBufferSize = size;
+
+			// Two eyes side by side, each with the extra pixel that BeginWorld adds for scrolling
+			if (StereoActive)
+				worldBufferSize = new Size(2 * (worldBufferSize.Width + 1), worldBufferSize.Height);
+
+			worldBufferSize = worldBufferSize.NextPowerOf2();
 
 			if (worldSprite == null || worldSheet.Size != worldBufferSize)
 			{
@@ -253,7 +279,9 @@ namespace OpenRA
 				// Downscale world rendering if needed to fit within the framebuffer
 				var vw = viewportSize.Width;
 				var vh = viewportSize.Height;
-				var bw = worldSheet.Size.Width;
+
+				// In stereo each eye has half of the buffer, and one pixel of that is needed for scrolling
+				var bw = StereoActive ? worldSheet.Size.Width / 2 - 1 : worldSheet.Size.Width;
 				var bh = worldSheet.Size.Height;
 				WorldDownscaleFactor = 1;
 				while (vw / WorldDownscaleFactor > bw || vh / WorldDownscaleFactor > bh)
@@ -265,11 +293,16 @@ namespace OpenRA
 
 				// If scaling by an integer factor (including 1:1) we must round the offset
 				// to an integer number of screen-space pixels to preserve sharp pixel edges
-				var renderScale = screenSprite.Size.X / (s.Width - 1f);
+				var renderScale = (StereoActive ? screenSprite.Size.X / 2 : screenSprite.Size.X) / (s.Width - 1f);
 				if (float.IsInteger(renderScale))
 					fractionalOffset = Vector2.Round(fractionalOffset * renderScale) / renderScale;
 
 				worldSprite = new Sprite(worldSheet, new Rectangle(int2.Zero, s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
+				if (StereoActive)
+				{
+					eyeStride = s.Width;
+					rightWorldSprite = new Sprite(worldSheet, new Rectangle(new int2(eyeStride, 0), s), 0, fractionalOffset.AsVector3(), TextureChannel.RGBA);
+				}
 			}
 
 			worldBuffer.Bind();
@@ -299,14 +332,32 @@ namespace OpenRA
 
 				// We added 1 to worldSprite now we need to subtract.
 				var bufferScale = new Vector3(
-					(int)(screenSprite.Bounds.Width / scale) / (worldSprite.Size.X - 1),
+					(StereoActive ? Resolution.Width : (int)(screenSprite.Bounds.Width / scale)) / (worldSprite.Size.X - 1),
 					(int)(-screenSprite.Bounds.Height / scale) / (worldSprite.Size.Y - 1),
 					1f);
 
+				compositing = true;
 				SpriteRenderer.EnablePixelArtScaling(true);
-				RgbaSpriteRenderer.DrawSprite(worldSprite, Vector3.Zero, bufferScale);
-				Flush();
+				if (StereoActive)
+				{
+					// Each eye's part of the world buffer goes to its own half of the screen buffer.
+					// The extra pixel of an eye must not reach into the other half.
+					BeginScreenEye(0);
+					RgbaSpriteRenderer.DrawSprite(worldSprite, Vector3.Zero, bufferScale);
+					Flush();
+					BeginScreenEye(1);
+					RgbaSpriteRenderer.DrawSprite(rightWorldSprite, Vector3.Zero, bufferScale);
+					Flush();
+					EndScreenEyes();
+				}
+				else
+				{
+					RgbaSpriteRenderer.DrawSprite(worldSprite, Vector3.Zero, bufferScale);
+					Flush();
+				}
+
 				SpriteRenderer.EnablePixelArtScaling(false);
+				compositing = false;
 			}
 			else
 			{
@@ -349,9 +400,11 @@ namespace OpenRA
 			// Render the compositor buffers to the screen
 			// HACK / PERF: Fudge the coordinates to cover the actual window while keeping the buffer viewport parameters
 			// This saves us two redundant (and expensive) SetViewportParams each frame
+			compositing = true;
 			RgbaSpriteRenderer.DrawSprite(screenSprite, new Vector3(0, lastBufferSize.Height, 0),
 				new Vector3(lastBufferSize.Width / screenSprite.Size.X, -lastBufferSize.Height / screenSprite.Size.Y, 1f));
 			Flush();
+			compositing = false;
 
 			Window.PumpInput(inputHandler);
 			Context.Present();
@@ -384,8 +437,87 @@ namespace OpenRA
 			CurrentBatchRenderer = null;
 		}
 
-		public Size Resolution => Window.EffectiveWindowSize;
-		public Size NativeResolution => Window.NativeWindowSize;
+		public Size Resolution => EyeSize(Window.EffectiveWindowSize);
+		public Size NativeResolution => EyeSize(Window.NativeWindowSize);
+
+		Size EyeSize(Size window)
+		{
+			return StereoActive ? new Size(window.Width / 2, window.Height) : window;
+		}
+
+		/// <summary>How many times a batch of the given renderer must be drawn: once, or once per eye.</summary>
+		internal int EyeCount(SpriteRenderer r)
+		{
+			if (!StereoActive || compositing)
+				return 1;
+
+			// Only the renderer that belongs to the pass draws into the buffer that is split between the eyes
+			var passRenderer = renderType == RenderType.World ? WorldSpriteRenderer : renderType == RenderType.UI ? SpriteRenderer : null;
+			return r == passRenderer ? 2 : 1;
+		}
+
+		/// <summary>
+		/// Directs the following draw calls to one eye (0 is left, 1 is right) of the bound buffer.
+		/// The viewport keeps its size and moves right for the right eye, so the same vertices can be drawn for both.
+		/// The scissor is the current scissor, or else the whole eye, cut off at the edges of the eye.
+		/// </summary>
+		internal void BeginEye(int eye)
+		{
+			if (renderType != RenderType.World)
+			{
+				BeginScreenEye(eye);
+				return;
+			}
+
+			var size = worldSheet.Size;
+			Context.SetViewport(eye * eyeStride, 0, size.Width, size.Height);
+
+			var rect = scissorState.Count > 0 ? WorldBufferRect(scissorState.Peek()) : new Rectangle(0, 0, eyeStride, size.Height);
+			worldBuffer.EnableScissor(StereoMath.EyeRect(rect, eye, eyeStride));
+		}
+
+		/// <summary>Ends drawing per eye, so that what follows covers the whole bound buffer again.</summary>
+		internal void EndEyes()
+		{
+			if (renderType != RenderType.World)
+			{
+				EndScreenEyes();
+				return;
+			}
+
+			var size = worldSheet.Size;
+			Context.SetViewport(0, 0, size.Width, size.Height);
+			worldBuffer.DisableScissor();
+		}
+
+		void BeginScreenEye(int eye)
+		{
+			var size = screenSprite.Sheet.Size;
+			Context.SetViewport(eye * (Window.SurfaceSize.Width / 2), 0, size.Width, size.Height);
+
+			// Context.EnableScissor takes effective coordinates and applies the window scale itself
+			var eyeSize = Resolution;
+			var rect = scissorState.Count > 0 ? scissorState.Peek() : new Rectangle(0, 0, eyeSize.Width, eyeSize.Height);
+			rect = StereoMath.EyeRect(rect, eye, eyeSize.Width);
+			Context.EnableScissor(rect.X, rect.Y, rect.Width, rect.Height);
+		}
+
+		void EndScreenEyes()
+		{
+			var size = screenSprite.Sheet.Size;
+			Context.SetViewport(0, 0, size.Width, size.Height);
+			Context.DisableScissor();
+		}
+
+		Rectangle WorldBufferRect(Rectangle rect)
+		{
+			return Rectangle.FromLTRB(
+				rect.Left / WorldDownscaleFactor,
+				rect.Top / WorldDownscaleFactor,
+				(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
+				(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
+		}
+
 		public float WindowScale => Window.EffectiveWindowScale;
 		public float NativeWindowScale => Window.NativeWindowScale;
 		public GLProfile GLProfile => Window.GLProfile;
@@ -429,15 +561,15 @@ namespace OpenRA
 
 			Flush();
 
-			if (renderType == RenderType.World)
+			// In stereo the scissor differs per eye, so BeginEye applies it from scissorState
+			if (StereoActive)
 			{
-				var r = Rectangle.FromLTRB(
-					rect.Left / WorldDownscaleFactor,
-					rect.Top / WorldDownscaleFactor,
-					(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
-					(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
-				worldBuffer.EnableScissor(r);
+				scissorState.Push(rect);
+				return;
 			}
+
+			if (renderType == RenderType.World)
+				worldBuffer.EnableScissor(WorldBufferRect(rect));
 			else
 				Context.EnableScissor(rect.X, rect.Y, rect.Width, rect.Height);
 
@@ -446,22 +578,17 @@ namespace OpenRA
 
 		public void DisableScissor()
 		{
-			scissorState.Pop();
+			// Flush first: in stereo the pending batch reads its scissor from scissorState
 			Flush();
+			scissorState.Pop();
+			if (StereoActive)
+				return;
 
 			if (renderType == RenderType.World)
 			{
 				// Restore previous scissor rect
 				if (scissorState.Count > 0)
-				{
-					var rect = scissorState.Peek();
-					var r = Rectangle.FromLTRB(
-						rect.Left / WorldDownscaleFactor,
-						rect.Top / WorldDownscaleFactor,
-						(rect.Right + WorldDownscaleFactor - 1) / WorldDownscaleFactor,
-						(rect.Bottom + WorldDownscaleFactor - 1) / WorldDownscaleFactor);
-					worldBuffer.EnableScissor(r);
-				}
+					worldBuffer.EnableScissor(WorldBufferRect(scissorState.Peek()));
 				else
 					worldBuffer.DisableScissor();
 			}

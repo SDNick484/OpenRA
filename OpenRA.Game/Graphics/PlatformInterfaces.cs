@@ -94,6 +94,9 @@ namespace OpenRA
 		IShader CreateShader(IShaderBindings shaderBindings);
 		void EnableScissor(int x, int y, int width, int height);
 		void DisableScissor();
+
+		/// <summary>Sets the viewport of the bound buffer, in physical pixels of that buffer.</summary>
+		void SetViewport(int x, int y, int width, int height);
 		void Present();
 		void DrawPrimitives(PrimitiveType pt, int firstVertex, int numVertices);
 		void DrawElements(int numIndices, int offset);
