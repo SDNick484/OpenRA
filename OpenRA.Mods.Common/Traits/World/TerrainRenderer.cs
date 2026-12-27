@@ -83,6 +83,11 @@ namespace OpenRA.Mods.Common.Traits
 		{
 			worldRenderer = wr;
 			spriteLayer = new TerrainSpriteLayer(world, wr, tileCache.MissingTile, BlendMode.Alpha, world.Type != WorldType.Editor);
+
+			// Isometric ground tiles are drawn upright with one depth each
+			if (map.Grid.Type == MapGridType.RectangularIsometric)
+				spriteLayer.StereoGround = wr.TileSize.Height;
+
 			foreach (var cell in map.AllCells)
 				UpdateCell(cell);
 

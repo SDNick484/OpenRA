@@ -207,6 +207,13 @@ namespace OpenRA.Graphics
 			dirtyRows.Add(uv.V);
 		}
 
+		/// <summary>
+		/// The height of a tile if this layer holds upright isometric ground tiles, which carry one depth each.
+		/// In stereo the shift per eye is then sloped across each tile, so that neighbouring tiles do not shift apart.
+		/// Leave at 0 for every other layer.
+		/// </summary>
+		public float StereoGround;
+
 		public void Draw(Viewport viewport)
 		{
 			var cells = restrictToBounds ? viewport.VisibleCellsInsideBounds : viewport.AllVisibleCells;
@@ -229,7 +236,7 @@ namespace OpenRA.Graphics
 
 			Game.Renderer.WorldSpriteRenderer.DrawVertexBuffer(
 				vertexBuffer, indexBufferWrapper.Buffer, indexRowStride * firstRow,
-				indexRowStride * (lastRow - firstRow), sheets, BlendMode);
+				indexRowStride * (lastRow - firstRow), sheets, BlendMode, StereoGround);
 
 			Game.Renderer.Flush();
 		}
