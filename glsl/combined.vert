@@ -4,6 +4,12 @@ uniform vec3 Scroll;
 uniform vec3 p1, p2;
 uniform float PaletteRows;
 
+// Stereo: x is a constant offset in world pixels, y is the signed half separation of the eye being drawn,
+// and z is the row, in world pixels from the top of the viewport, that appears at the distance of the screen.
+// All zero unless the world is being drawn for one eye.
+uniform vec3 StereoEye;
+uniform float StereoHeightGain;
+
 in vec3 aVertexPosition;
 in vec4 aVertexTexCoord;
 in uint aVertexAttributes;
@@ -40,6 +46,12 @@ vec4 SelectChannelMask(uint x)
 void main()
 {
 	gl_Position = vec4((aVertexPosition - Scroll) * p1 + p2, 1);
+
+	// Mirrors StereoMath.EyeShift. Depth is the ground row (z), elevation is z - y.
+	float stereoZ = aVertexPosition.z;
+	float stereoRow = stereoZ - Scroll.y;
+	float stereoElevation = stereoZ - aVertexPosition.y;
+	gl_Position.x += (StereoEye.x + StereoEye.y * (StereoEye.z - stereoRow - StereoHeightGain * stereoElevation)) * p1.x;
 	vTexCoord = aVertexTexCoord;
 
 	// aVertexAttributes is a packed bitfield, where:

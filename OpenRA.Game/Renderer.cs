@@ -86,6 +86,7 @@ namespace OpenRA
 
 		SheetBuilder fontSheetBuilder;
 		readonly IPlatform platform;
+		readonly GraphicSettings graphicSettings;
 
 		float depthMargin;
 
@@ -101,6 +102,7 @@ namespace OpenRA
 		public Renderer(IPlatform platform, GraphicSettings graphicSettings, int vertexBatchSize)
 		{
 			this.platform = platform;
+			this.graphicSettings = graphicSettings;
 			var resolution = GetResolution(graphicSettings);
 
 			TempVertexBufferSize = vertexBatchSize - vertexBatchSize % 4;
@@ -460,8 +462,9 @@ namespace OpenRA
 		/// Directs the following draw calls to one eye (0 is left, 1 is right) of the bound buffer.
 		/// The viewport keeps its size and moves right for the right eye, so the same vertices can be drawn for both.
 		/// The scissor is the current scissor, or else the whole eye, cut off at the edges of the eye.
+		/// The world is also shifted sideways by its depth, by a different amount for each eye. The interface is not.
 		/// </summary>
-		internal void BeginEye(int eye)
+		internal void BeginEye(SpriteRenderer r, IShader shader, int eye)
 		{
 			if (renderType != RenderType.World)
 			{
@@ -474,16 +477,27 @@ namespace OpenRA
 
 			var rect = scissorState.Count > 0 ? WorldBufferRect(scissorState.Peek()) : new Rectangle(0, 0, eyeStride, size.Height);
 			worldBuffer.EnableScissor(StereoMath.EyeRect(rect, eye, eyeStride));
+
+			// The settings are read here so that a change takes effect on the next frame
+			if (r == WorldSpriteRenderer)
+			{
+				var signedHalfSeparation = StereoMath.SignedHalfSeparation(eye, graphicSettings.StereoSeparation, graphicSettings.StereoSwapEyes);
+				shader.SetVec("StereoEye", 0f, signedHalfSeparation, graphicSettings.StereoConvergence * lastWorldViewportSize.Height);
+				shader.SetVec("StereoHeightGain", graphicSettings.StereoHeightGain);
+			}
 		}
 
-		/// <summary>Ends drawing per eye, so that what follows covers the whole bound buffer again.</summary>
-		internal void EndEyes()
+		/// <summary>Ends drawing per eye, so that what follows covers the whole bound buffer again and is not shifted.</summary>
+		internal void EndEyes(IShader shader)
 		{
 			if (renderType != RenderType.World)
 			{
 				EndScreenEyes();
 				return;
 			}
+
+			shader.SetVec("StereoEye", 0f, 0f, 0f);
+			shader.SetVec("StereoHeightGain", 0f);
 
 			var size = worldSheet.Size;
 			Context.SetViewport(0, 0, size.Width, size.Height);
