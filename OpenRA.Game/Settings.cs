@@ -277,6 +277,22 @@ namespace OpenRA
 			"Automatic: Use the first supported profile.")]
 		public GLProfile GLProfile = GLProfile.Automatic;
 
+		[Desc("Draw a side-by-side stereo image for 3D glasses. Only used in a window that is at least three times as wide as it is high.")]
+		public bool Stereo = false;
+
+		[Desc("Strength of the stereo depth, from 0 (flat) to 0.037.")]
+		public float StereoSeparation = 0.01f;
+
+		[Desc("Part of the view height, counted from the top, that appears at the distance of the screen.",
+			"1 puts the bottom edge at the screen, so that the world goes back from there.")]
+		public float StereoConvergence = 1f;
+
+		[Desc("How strongly the height of terrain and of units brings them forward in stereo.")]
+		public float StereoHeightGain = 0.33f;
+
+		[Desc("Swap the left and right eye images in stereo.")]
+		public bool StereoSwapEyes = false;
+
 		public GraphicSettings Clone()
 		{
 			return (GraphicSettings)MemberwiseClone();
