@@ -291,14 +291,18 @@ namespace OpenRA.Graphics
 			shader.SetVec("PaletteRows", palette.Height);
 		}
 
-		public void SetViewportParams(Size sheetSize, int downscale, float depthMargin, int2 scroll)
+		/// <summary>
+		/// One buffer pixel covers downscale / upscale world pixels.
+		/// The upscale is only used for the world in stereo, and does not change the depth scale.
+		/// </summary>
+		public void SetViewportParams(Size sheetSize, int downscale, float depthMargin, int2 scroll, int upscale = 1)
 		{
 			// OpenGL only renders x and y coordinates inside [-1, 1] range. We project world coordinates
 			// using p1 to values [0, 2] and then subtract by 1 using p2, where p stands for projection. It's
 			// standard practice for shaders to use a projection matrix, but as we project orthographically
 			// we are able to send less data to the GPU.
-			var width = 2f / (downscale * sheetSize.Width);
-			var height = 2f / (downscale * sheetSize.Height);
+			var width = 2f * upscale / (downscale * sheetSize.Width);
+			var height = 2f * upscale / (downscale * sheetSize.Height);
 
 			// Depth is more complicated:
 			// * The OpenGL z axis is inverted (negative is closer) relative to OpenRA (positive is closer).
@@ -314,7 +318,7 @@ namespace OpenRA.Graphics
 			// * If depthMargin == 0 (which indicates per-pixel depth testing is disabled) sprites that
 			//   extend beyond the top of bottom edges of the screen may be pushed outside [-1, 1] and
 			//   culled by the GPU. We avoid this by forcing everything into the z = 0 plane.
-			var depth = depthMargin != 0f ? 2f / (downscale * (sheetSize.Height + depthMargin)) : 0;
+			var depth = depthMargin != 0f ? 2f / (downscale * (sheetSize.Height / (float)upscale + depthMargin)) : 0;
 			shader.SetVec("DepthTextureScale", 128 * depth);
 			shader.SetVec("Scroll", scroll.X, scroll.Y, depthMargin != 0f ? scroll.Y : 0);
 			shader.SetVec("p1", width, height, -depth);
