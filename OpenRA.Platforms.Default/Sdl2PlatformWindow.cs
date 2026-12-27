@@ -231,8 +231,15 @@ namespace OpenRA.Platforms.Default
 				if (Platform.CurrentPlatform == PlatformType.OSX && windowMode == WindowMode.Fullscreen)
 					SDL.SDL_SetHint(SDL.SDL_HINT_VIDEO_HIGHDPI_DISABLED, "1");
 
+				// A window manager may move a window that only goes fullscreen after it has been created,
+				// so it can end up on the primary display instead of the requested one.
+				// Asking for fullscreen at creation keeps it on the requested display.
+				var createFlags = WindowFlags;
+				if (Platform.CurrentPlatform == PlatformType.Linux && windowMode == WindowMode.PseudoFullscreen)
+					createFlags |= SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN_DESKTOP;
+
 				window = SDL.SDL_CreateWindow("OpenRA", SDL.SDL_WINDOWPOS_CENTERED_DISPLAY(videoDisplay), SDL.SDL_WINDOWPOS_CENTERED_DISPLAY(videoDisplay),
-					windowSize.Width, windowSize.Height, WindowFlags);
+					windowSize.Width, windowSize.Height, createFlags);
 
 				if (Platform.CurrentPlatform == PlatformType.Linux)
 				{
