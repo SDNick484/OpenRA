@@ -88,5 +88,23 @@ namespace OpenRA.Graphics
 			var height = Math.Max(maxViewport.Height + 1, 2 * eye.Height);
 			return new Size(2 * width, height);
 		}
+
+		/// <summary>
+		/// Maps a mouse position in the window, which is two eyes wide, to the coordinates of one eye.
+		/// The whole width of the window covers the eye once, so the mouse crosses it at half speed.
+		/// </summary>
+		public static int2 MouseToEye(int2 window)
+		{
+			return new int2(window.X / 2, window.Y);
+		}
+
+		/// <summary>
+		/// Maps a mouse movement in the window to the coordinates of one eye.
+		/// Odd movements are rounded away from zero, so that a movement of one pixel is not lost.
+		/// </summary>
+		public static int2 DeltaToEye(int2 delta)
+		{
+			return new int2((delta.X + Math.Sign(delta.X)) / 2, delta.Y);
+		}
 	}
 }
