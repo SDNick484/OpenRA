@@ -24,7 +24,7 @@ namespace OpenRA.Mods.Common.Widgets
 {
 	public enum WorldTooltipType { None, Unexplored, Actor, FrozenActor, Resource }
 
-	public class ViewportControllerWidget : Widget
+	public class ViewportControllerWidget : Widget, IWorldSurface
 	{
 		readonly ModData modData;
 		readonly IEnumerable<IResourceRenderer> resourceRenderers;

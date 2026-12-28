@@ -20,7 +20,7 @@ using OpenRA.Widgets;
 
 namespace OpenRA.Mods.Common.Widgets
 {
-	public class WorldInteractionControllerWidget : Widget
+	public class WorldInteractionControllerWidget : Widget, IWorldSurface
 	{
 		protected readonly World World;
 		readonly WorldRenderer worldRenderer;

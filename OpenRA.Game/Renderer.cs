@@ -69,6 +69,9 @@ namespace OpenRA
 		Size lastMaximumViewportSize;
 		Size lastWorldViewportSize;
 
+		// Half the separation, in interface pixels, of what the interface pass draws next. See SetScreenDepth.
+		float screenDepth;
+
 		/// <summary>
 		/// The game is drawn twice, side by side, for 3D glasses. The left half of the window is for the left eye.
 		/// Set once at startup. <see cref="Resolution"/> and <see cref="NativeResolution"/> then describe one eye.
@@ -342,6 +345,9 @@ namespace OpenRA
 
 		public void BeginUI()
 		{
+			// A depth that was left on by mistake must not move the interface
+			screenDepth = 0f;
+
 			if (renderType == RenderType.World)
 			{
 				// Complete world rendering
@@ -461,6 +467,20 @@ namespace OpenRA
 			CurrentBatchRenderer = null;
 		}
 
+		/// <summary>
+		/// In stereo, gives what the interface pass draws next a depth: half its separation between the eyes, in interface pixels.
+		/// Positive is behind the screen, negative is in front of it, and 0 is the depth of the screen, where the interface is.
+		/// What was drawn before the call keeps its depth. Set it back to 0 afterwards. Does nothing without stereo.
+		/// </summary>
+		public void SetScreenDepth(float pixels)
+		{
+			if (!StereoActive || pixels == screenDepth)
+				return;
+
+			Flush();
+			screenDepth = pixels;
+		}
+
 		public Size Resolution => EyeSize(Window.EffectiveWindowSize);
 		public Size NativeResolution => EyeSize(Window.NativeWindowSize);
 
@@ -484,13 +504,19 @@ namespace OpenRA
 		/// Directs the following draw calls to one eye (0 is left, 1 is right) of the bound buffer.
 		/// The viewport keeps its size and moves right for the right eye, so the same vertices can be drawn for both.
 		/// The scissor is the current scissor, or else the whole eye, cut off at the edges of the eye.
-		/// The world is also shifted sideways by its depth, by a different amount for each eye. The interface is not.
+		/// The world is also shifted sideways by its depth, by a different amount for each eye.
+		/// The interface is not, except for what is drawn after <see cref="SetScreenDepth"/>.
 		/// </summary>
 		internal void BeginEye(SpriteRenderer r, IShader shader, int eye)
 		{
 			if (renderType != RenderType.World)
 			{
 				BeginScreenEye(eye);
+
+				// The offset is in the renderer's own pixels, which for the interface are interface pixels
+				if (screenDepth != 0f)
+					shader.SetVec("StereoEye", StereoMath.EyeSign(eye, graphicSettings.StereoSwapEyes) * screenDepth, 0f, 0f);
+
 				return;
 			}
 
@@ -518,6 +544,9 @@ namespace OpenRA
 			if (renderType != RenderType.World)
 			{
 				EndScreenEyes();
+				if (screenDepth != 0f)
+					shader.SetVec("StereoEye", 0f, 0f, 0f);
+
 				return;
 			}
 

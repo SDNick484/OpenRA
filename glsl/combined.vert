@@ -4,9 +4,9 @@ uniform vec3 Scroll;
 uniform vec3 p1, p2;
 uniform float PaletteRows;
 
-// Stereo: x is a constant offset in world pixels, y is the signed half separation of the eye being drawn,
+// Stereo: x is a constant offset in the renderer's own pixels, y is the signed half separation of the eye being drawn,
 // and z is the row, in world pixels from the top of the viewport, that appears at the distance of the screen.
-// All zero unless the world is being drawn for one eye.
+// All zero unless the world is being drawn for one eye, or the interface is drawn for one eye at a depth (x only).
 uniform vec3 StereoEye;
 uniform float StereoHeightGain;
 

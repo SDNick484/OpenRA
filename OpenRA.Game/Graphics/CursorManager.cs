@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Linq;
 using OpenRA.Primitives;
 using OpenRA.Traits;
+using OpenRA.Widgets;
 
 namespace OpenRA.Graphics
 {
@@ -200,6 +201,10 @@ namespace OpenRA.Graphics
 				Game.Renderer.Window.SetHardwareCursor(hardwareCursor);
 		}
 
+		// In stereo: the depth the cursor was last drawn at, and when. See StereoMath.CursorDepth.
+		float stereoDepth;
+		long stereoDepthRunTime;
+
 		public void Render(Renderer renderer)
 		{
 			// Cursor is hidden
@@ -221,9 +226,22 @@ namespace OpenRA.Graphics
 				cursorScale *= 2;
 
 			var mousePos = isLocked ? lockedPosition : Viewport.LastMousePos;
+
+			// In stereo the cursor lies on the ground it points at, and at the depth of the screen over the interface.
+			// The depth is eased, so that the cursor does not jump when it crosses from one to the other.
+			var stereoTarget = Ui.MouseOverWidget is IWorldSurface
+				? StereoMath.CursorDepth(graphicSettings.StereoSeparation, graphicSettings.StereoConvergence, renderer.Resolution.Height, mousePos.Y)
+				: 0f;
+
+			var runTime = Game.RunTime;
+			stereoDepth = StereoMath.Ease(stereoDepth, stereoTarget, runTime - stereoDepthRunTime);
+			stereoDepthRunTime = runTime;
+
+			renderer.SetScreenDepth(stereoDepth);
 			renderer.RgbaSpriteRenderer.DrawSprite(cursorSprite,
 				mousePos.ToVector3(),
 				cursorScale / Game.Renderer.WindowScale);
+			renderer.SetScreenDepth(0f);
 		}
 
 		public void Lock()

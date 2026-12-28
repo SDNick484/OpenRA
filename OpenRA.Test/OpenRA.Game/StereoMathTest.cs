@@ -152,5 +152,46 @@ namespace OpenRA.Test
 			Assert.That(StereoMath.DeltaToEye(new int2(3, -4)), Is.EqualTo(new int2(2, -4)));
 			Assert.That(StereoMath.DeltaToEye(new int2(-3, 0)), Is.EqualTo(new int2(-2, 0)));
 		}
+
+		[TestCase(TestName = "The left eye is shifted left and the right eye right, or the reverse when swapped")]
+		public void EyeSign()
+		{
+			Assert.That(StereoMath.EyeSign(0, false), Is.EqualTo(-1));
+			Assert.That(StereoMath.EyeSign(1, false), Is.EqualTo(1));
+			Assert.That(StereoMath.EyeSign(0, true), Is.EqualTo(1));
+			Assert.That(StereoMath.EyeSign(1, true), Is.EqualTo(-1));
+		}
+
+		[TestCase(TestName = "The cursor has the depth of flat ground at its screen row")]
+		public void CursorDepth()
+		{
+			Assert.That(StereoMath.CursorDepth(0.01f, 1f, 1080, 0), Is.EqualTo(5.4f).Within(Tolerance));
+			Assert.That(StereoMath.CursorDepth(0.01f, 1f, 1080, 540), Is.EqualTo(2.7f).Within(Tolerance));
+			Assert.That(StereoMath.CursorDepth(0.01f, 1f, 1080, 1080), Is.EqualTo(0f).Within(Tolerance));
+			Assert.That(StereoMath.CursorDepth(0.02f, 0.5f, 1080, 1080), Is.EqualTo(-5.4f).Within(Tolerance));
+
+			// The separation is limited like the world's
+			Assert.That(StereoMath.CursorDepth(1f, 1f, 1080, 0), Is.EqualTo(19.98f).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "The cursor depth matches the world shift at any zoom")]
+		public void CursorDepthMatchesWorld()
+		{
+			// A view of 540 world pixels on a 1080 pixel eye is a zoom of 2: screen row 300 is world row 150
+			var half = StereoMath.SignedHalfSeparation(1, 0.02f, false);
+			var world = StereoMath.EyeShift(half, 1f, 0.33f, 540, 150, 0) * 2;
+			Assert.That(StereoMath.CursorDepth(0.02f, 1f, 1080, 300), Is.EqualTo(world).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "A depth eases toward its target and arrives")]
+		public void Ease()
+		{
+			Assert.That(StereoMath.Ease(0f, 10f, 0f), Is.EqualTo(0f).Within(Tolerance));
+			Assert.That(StereoMath.Ease(0f, 10f, 50f), Is.EqualTo(6.321f).Within(Tolerance));
+			Assert.That(StereoMath.Ease(0f, 10f, 150f), Is.EqualTo(9.502f).Within(Tolerance));
+			Assert.That(StereoMath.Ease(0f, 10f, 100000f), Is.EqualTo(10f).Within(Tolerance));
+			Assert.That(StereoMath.Ease(4f, 4f, 16f), Is.EqualTo(4f).Within(Tolerance));
+			Assert.That(StereoMath.Ease(0f, 10f, -5f), Is.EqualTo(0f).Within(Tolerance));
+		}
 	}
 }
