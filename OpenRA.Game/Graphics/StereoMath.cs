@@ -106,5 +106,36 @@ namespace OpenRA.Graphics
 		{
 			return new int2((delta.X + Math.Sign(delta.X)) / 2, delta.Y);
 		}
+
+		/// <summary>How long a depth takes to cover about two thirds of a change, in milliseconds.</summary>
+		public const float EaseMs = 50f;
+
+		/// <summary>
+		/// The direction in which an eye is shifted to move something back behind the screen:
+		/// -1 (left) for the left eye and 1 (right) for the right eye, or the reverse when the eyes are swapped.
+		/// </summary>
+		public static int EyeSign(int eye, bool swapEyes)
+		{
+			var leftEye = eye == 0;
+			return leftEye != swapEyes ? -1 : 1;
+		}
+
+		/// <summary>
+		/// Half the separation, in interface pixels, of flat ground at a screen row, which is the depth the cursor takes over the world.
+		/// Positive is behind the screen. The separation is limited like the world's.
+		/// The zoom does not matter: a world shift in view pixels, times the zoom, is this expression in screen pixels.
+		/// </summary>
+		public static float CursorDepth(float separation, float convergence, float eyeHeight, float cursorY)
+		{
+			return Math.Clamp(separation, 0f, MaxSeparation) / 2 * (convergence * eyeHeight - cursorY);
+		}
+
+		/// <summary>
+		/// Moves a depth toward its target, so that it does not jump: 95% of a change is covered in three times <see cref="EaseMs"/>.
+		/// </summary>
+		public static float Ease(float current, float target, float elapsedMs)
+		{
+			return target + (current - target) * MathF.Exp(-Math.Max(elapsedMs, 0f) / EaseMs);
+		}
 	}
 }

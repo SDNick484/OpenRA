@@ -705,4 +705,10 @@ namespace OpenRA.Widgets
 	{
 		void Handle(T notification);
 	}
+
+	/// <summary>
+	/// Marks a widget through which the mouse points at the world and not at the interface.
+	/// In stereo the cursor takes the depth of the ground while it is over such a widget.
+	/// </summary>
+	public interface IWorldSurface { }
 }

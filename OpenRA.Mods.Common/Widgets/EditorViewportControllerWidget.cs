@@ -23,7 +23,7 @@ namespace OpenRA.Mods.Common.Widgets
 		typeof(RemoveActorAction),
 		typeof(RemoveResourceAction),
 		typeof(MoveActorAction))]
-	public class EditorViewportControllerWidget : Widget
+	public class EditorViewportControllerWidget : Widget, IWorldSurface
 	{
 		[Desc("Main color of the selection grid.")]
 		public readonly Color SelectionMainColor = Color.White;
