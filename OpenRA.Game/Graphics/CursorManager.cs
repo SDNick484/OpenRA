@@ -43,7 +43,10 @@ namespace OpenRA.Graphics
 		public CursorManager(ModData modData)
 		{
 			graphicSettings = Game.Settings.Graphics;
-			hardwareCursorsDisabled = graphicSettings.DisableHardwareCursors;
+
+			// A hardware cursor is drawn once, at the window position, so it would be seen by one eye only and in the wrong place.
+			// The software cursor is drawn by the interface pass, once per eye.
+			hardwareCursorsDisabled = graphicSettings.DisableHardwareCursors || (Game.Renderer != null && Game.Renderer.StereoActive);
 			SheetBuilder = new SheetBuilder(SheetType.BGRA, modData.Manifest.RendererConstants.CursorSheetSize);
 
 			// Overwrite previous definitions if there are duplicates
