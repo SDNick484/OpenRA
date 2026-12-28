@@ -429,7 +429,8 @@ namespace OpenRA
 			Flush();
 			compositing = false;
 
-			Window.PumpInput(inputHandler);
+			// The window is two eyes wide in stereo, so mouse positions are mapped to the one eye the game is laid out for
+			Window.PumpInput(StereoActive ? new StereoInputHandler(inputHandler) : inputHandler);
 			Context.Present();
 
 			renderType = RenderType.None;

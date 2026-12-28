@@ -132,5 +132,25 @@ namespace OpenRA.Test
 		{
 			Assert.That(StereoMath.MaxSeparation, Is.EqualTo(0.037f));
 		}
+
+		[TestCase(TestName = "A mouse position in the window maps to one eye by halving X")]
+		public void MouseToEye()
+		{
+			Assert.That(StereoMath.MouseToEye(new int2(0, 500)), Is.EqualTo(new int2(0, 500)));
+			Assert.That(StereoMath.MouseToEye(new int2(1920, 10)), Is.EqualTo(new int2(960, 10)));
+			Assert.That(StereoMath.MouseToEye(new int2(1921, 10)), Is.EqualTo(new int2(960, 10)));
+			Assert.That(StereoMath.MouseToEye(new int2(3839, 1079)), Is.EqualTo(new int2(1919, 1079)));
+		}
+
+		[TestCase(TestName = "A mouse movement is halved in X, but a small one is never lost")]
+		public void DeltaToEye()
+		{
+			Assert.That(StereoMath.DeltaToEye(new int2(0, 7)), Is.EqualTo(new int2(0, 7)));
+			Assert.That(StereoMath.DeltaToEye(new int2(1, 0)), Is.EqualTo(new int2(1, 0)));
+			Assert.That(StereoMath.DeltaToEye(new int2(-1, 0)), Is.EqualTo(new int2(-1, 0)));
+			Assert.That(StereoMath.DeltaToEye(new int2(2, 0)), Is.EqualTo(new int2(1, 0)));
+			Assert.That(StereoMath.DeltaToEye(new int2(3, -4)), Is.EqualTo(new int2(2, -4)));
+			Assert.That(StereoMath.DeltaToEye(new int2(-3, 0)), Is.EqualTo(new int2(-2, 0)));
+		}
 	}
 }
