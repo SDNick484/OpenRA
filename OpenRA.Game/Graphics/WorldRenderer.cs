@@ -45,6 +45,9 @@ namespace OpenRA.Graphics
 		readonly List<IFinalizedRenderable> preparedOverlayRenderables = [];
 		readonly List<IFinalizedRenderable> preparedAnnotationRenderables = [];
 
+		// Stereo only: the depth of each prepared annotation, in the same order. Empty without stereo.
+		readonly List<float> preparedAnnotationDepths = [];
+
 		readonly List<IRenderable> renderablesBuffer = [];
 		readonly IRenderer[] renderers;
 		readonly IRenderPostProcessPass[] postProcessPasses;
@@ -224,7 +227,7 @@ namespace OpenRA.Graphics
 					return;
 
 				foreach (var renderAnnotation in trait.RenderAnnotations(actor, this))
-					preparedAnnotationRenderables.Add(renderAnnotation.PrepareRender(this));
+					AddAnnotation(renderAnnotation);
 			});
 
 			foreach (var a in World.Selection.Actors)
@@ -238,7 +241,7 @@ namespace OpenRA.Graphics
 						continue;
 
 					foreach (var renderAnnotation in t.RenderAnnotations(a, this))
-						preparedAnnotationRenderables.Add(renderAnnotation.PrepareRender(this));
+						AddAnnotation(renderAnnotation);
 				}
 			}
 
@@ -248,12 +251,37 @@ namespace OpenRA.Graphics
 					continue;
 
 				foreach (var renderAnnotation in ea.RenderAnnotation(this))
-					preparedAnnotationRenderables.Add(renderAnnotation.PrepareRender(this));
+					AddAnnotation(renderAnnotation);
 			}
 
 			if (World.OrderGenerator != null)
 				foreach (var renderAnnotation in World.OrderGenerator.RenderAnnotations(this, World))
-					preparedAnnotationRenderables.Add(renderAnnotation.PrepareRender(this));
+					AddAnnotation(renderAnnotation);
+		}
+
+		void AddAnnotation(IRenderable renderable)
+		{
+			preparedAnnotationRenderables.Add(renderable.PrepareRender(this));
+
+			// Annotations are drawn by the interface pass, which has no depth of its own
+			if (Game.Renderer.StereoActive)
+			{
+				var pos = renderable.Pos;
+				preparedAnnotationDepths.Add(StereoMath.HasWorldPosition(pos) ? AnnotationDepth(pos) : 0f);
+			}
+		}
+
+		/// <summary>The stereo depth, in interface pixels, of an annotation that belongs to a position in the world.</summary>
+		float AnnotationDepth(WPos pos)
+		{
+			// The ground under the position is on screen row z, and the position itself is drawn on row y
+			var screen = Screen3DPosition(pos);
+			var ground = Viewport.WorldToViewPx(new Vector3(screen.X, screen.Z, 0));
+			var drawn = Viewport.WorldToViewPx(screen);
+
+			var settings = Game.Settings.Graphics;
+			return StereoMath.AnnotationDepth(settings.StereoSeparation, settings.StereoConvergence, settings.StereoHeightGain,
+				Game.Renderer.Resolution.Height, ground.Y, ground.Y - drawn.Y);
 		}
 
 		public void PrepareRenderables()
@@ -342,8 +370,18 @@ namespace OpenRA.Graphics
 		public void DrawAnnotations()
 		{
 			Game.Renderer.EnableAntialiasingFilter();
+			var stereo = preparedAnnotationDepths.Count == preparedAnnotationRenderables.Count;
 			for (var i = 0; i < preparedAnnotationRenderables.Count; i++)
+			{
+				// Only a change of depth starts a new batch
+				if (stereo)
+					Game.Renderer.SetScreenDepth(preparedAnnotationDepths[i]);
+
 				preparedAnnotationRenderables[i].Render(this);
+			}
+
+			// What follows belongs to the screen
+			Game.Renderer.SetScreenDepth(0f);
 			Game.Renderer.DisableAntialiasingFilter();
 
 			// Engine debugging overlays
@@ -388,6 +426,7 @@ namespace OpenRA.Graphics
 			preparedRenderables.Clear();
 			preparedOverlayRenderables.Clear();
 			preparedAnnotationRenderables.Clear();
+			preparedAnnotationDepths.Clear();
 		}
 
 		public void RefreshPalette()

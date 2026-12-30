@@ -31,7 +31,8 @@ namespace OpenRA.Graphics
 			this.markerSize = markerSize;
 		}
 
-		public WPos Pos => waypoints.First();
+		// The path of an idle actor has no waypoints
+		public WPos Pos => waypoints.FirstOrDefault();
 		public int ZOffset => 0;
 		public bool IsDecoration => true;
 
