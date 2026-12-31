@@ -131,6 +131,28 @@ namespace OpenRA.Graphics
 		}
 
 		/// <summary>
+		/// The depth, in whole interface pixels, of something drawn by the interface pass that belongs to a point in the world.
+		/// It is half the separation of that point, positive behind the screen, and mirrors <see cref="EyeShift"/>.
+		/// <paramref name="groundY"/> is the screen row of the ground under the point, and <paramref name="elevation"/> is
+		/// how far above that row the point is drawn. A point whose ground is off screen takes the depth of the nearest edge.
+		/// </summary>
+		public static float AnnotationDepth(float separation, float convergence, float heightGain, float eyeHeight, float groundY, float elevation)
+		{
+			var half = Math.Clamp(separation, 0f, MaxSeparation) / 2;
+			return MathF.Round(half * (convergence * eyeHeight - Math.Clamp(groundY, 0f, eyeHeight) - heightGain * elevation));
+		}
+
+		/// <summary>
+		/// Whether the position reported by something that the interface pass draws is a place in the world.
+		/// Interface sprites that are drawn with the world, like the flash of a move order, report the map origin instead.
+		/// They are left at the depth of the screen.
+		/// </summary>
+		public static bool HasWorldPosition(WPos pos)
+		{
+			return pos != WPos.Zero;
+		}
+
+		/// <summary>
 		/// Moves a depth toward its target, so that it does not jump: 95% of a change is covered in three times <see cref="EaseMs"/>.
 		/// </summary>
 		public static float Ease(float current, float target, float elapsedMs)

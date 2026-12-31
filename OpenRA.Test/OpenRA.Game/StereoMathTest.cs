@@ -9,6 +9,7 @@
  */
 #endregion
 
+using System;
 using NUnit.Framework;
 using OpenRA.Graphics;
 using OpenRA.Primitives;
@@ -192,6 +193,51 @@ namespace OpenRA.Test
 			Assert.That(StereoMath.Ease(0f, 10f, 100000f), Is.EqualTo(10f).Within(Tolerance));
 			Assert.That(StereoMath.Ease(4f, 4f, 16f), Is.EqualTo(4f).Within(Tolerance));
 			Assert.That(StereoMath.Ease(0f, 10f, -5f), Is.EqualTo(0f).Within(Tolerance));
+		}
+
+		[TestCase(TestName = "An annotation on flat ground takes the cursor's depth, in whole pixels")]
+		public void AnnotationDepth()
+		{
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 100, 0), Is.EqualTo(5f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 540, 0), Is.EqualTo(3f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 1000, 0), Is.EqualTo(0f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 0.5f, 0.33f, 1080, 1000, 0), Is.EqualTo(-2f));
+			Assert.That(StereoMath.AnnotationDepth(1f, 1f, 0.33f, 1080, 0, 0), Is.EqualTo(20f));
+			Assert.That(StereoMath.AnnotationDepth(-1f, 1f, 0.33f, 1080, 0, 0), Is.EqualTo(0f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 300, 0),
+				Is.EqualTo(MathF.Round(StereoMath.CursorDepth(0.01f, 1f, 1080, 300))));
+		}
+
+		[TestCase(TestName = "Elevation brings an annotation forward")]
+		public void AnnotationDepthElevation()
+		{
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 540, 300), Is.EqualTo(2f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 1000, 600), Is.EqualTo(-1f));
+		}
+
+		[TestCase(TestName = "An annotation anchored off screen takes the depth of the nearest edge")]
+		public void AnnotationDepthOffScreen()
+		{
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, -5000, 0), Is.EqualTo(5f));
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 9000, 0), Is.EqualTo(0f));
+		}
+
+		[TestCase(TestName = "The annotation depth matches the world shift at any zoom")]
+		public void AnnotationDepthMatchesWorld()
+		{
+			// A zoom of 2: world row 130 and elevation 40 are screen row 260 and elevation 80
+			var half = StereoMath.SignedHalfSeparation(1, 0.01f, false);
+			var world = StereoMath.EyeShift(half, 1f, 0.33f, 540, 130, 40) * 2;
+			Assert.That(StereoMath.AnnotationDepth(0.01f, 1f, 0.33f, 1080, 260, 80), Is.EqualTo(MathF.Round(world)));
+		}
+
+		[TestCase(TestName = "An annotation at the map origin does not belong to a place in the world")]
+		public void HasWorldPosition()
+		{
+			// Interface sprites that are drawn as annotations report the origin, and must stay at the depth of the screen
+			Assert.That(StereoMath.HasWorldPosition(WPos.Zero), Is.False);
+			Assert.That(StereoMath.HasWorldPosition(new WPos(0, 0, 1)), Is.True);
+			Assert.That(StereoMath.HasWorldPosition(new WPos(1024, 2048, 0)), Is.True);
 		}
 	}
 }
